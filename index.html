@@ -399,20 +399,32 @@ $('#recBtn').onclick=()=>{
   st={max:{tongue:0,bite:0,round:0,open:0},minGap:9,maxWidth:0,frames:0};
   recording=true;document.body.classList.add('rec');$('#recBtn').textContent='■ 停止';
   $('#result').innerHTML='<p style="font-size:18px;font-weight:700">🎙 どうぞ、はっきり発音してください…</p>';
-  let got=null,err=null;
-  const r=new SR();recObj=r;r.lang='en-US';r.interimResults=false;r.maxAlternatives=5;r.continuous=false;
-  r.onresult=e=>{got=[...e.results[0]].map(a=>({t:a.transcript.trim(),c:a.confidence}))};
+  let got=null,err=null,silence=null,ended=false;
+  const r=new SR();recObj=r;r.lang='en-US';r.interimResults=true;r.maxAlternatives=5;r.continuous=true;
+  const stopNow=()=>{try{r.stop()}catch(e){}};
+  r.onresult=e=>{
+    // iPhone Safari often sends only interim results, so keep the latest text whether final or not
+    const res=[...e.results];
+    const text=res.map(x=>x[0].transcript).join(' ').replace(/\s+/g,' ').trim();
+    if(!text)return;
+    const allFinal=res.every(x=>x.isFinal);
+    const conf=allFinal?Math.min(...res.map(x=>x[0].confidence||0)):0;
+    const alts=res.length===1?[...res[0]].map(a=>({t:a.transcript.trim(),c:allFinal?a.confidence:0})):[];
+    got=[{t:text,c:conf},...alts.slice(1)];
+    $('#result').innerHTML=`<p style="font-size:18px;font-weight:700">🎙 聞き取り中：${esc(text)}</p>`;
+    clearTimeout(silence);silence=setTimeout(stopNow,it.s?1600:1100);
+  };
   r.onerror=e=>{err=e.error};
-  r.onend=()=>finish(it,got,err);
+  r.onend=()=>{if(ended)return;ended=true;clearTimeout(silence);finish(it,got,err)};
   try{r.start()}catch(e){err='start';finish(it,null,err);return}
-  timer=setTimeout(()=>{try{r.stop()}catch(e){}},it.s?10000:6000);
+  timer=setTimeout(stopNow,it.s?10000:6000);
 };
 
 function finish(it,got,err){
   if(!recording)return;
   clearTimeout(timer);recording=false;recObj=null;document.body.classList.remove('rec');$('#recBtn').textContent='● 録音して判定';
   if(!got||!got.length){
-    const m={'not-allowed':['マイクが使えません','ブラウザの設定でマイクを許可してください。'],'no-speech':['声が聞こえませんでした','スマホに近づいて、もう少し大きな声で。'],'network':['音声認識に接続できません','ネット接続を確認してください。'],'audio-capture':['マイクが見つかりません','他のアプリがマイクを使っていないか確認してください。']}[err]||['聞き取れませんでした','もう一度、はっきり発音してください。'];
+    const m={'not-allowed':['マイクが使えません','ブラウザの設定でマイクを許可してください。'],'no-speech':['声が聞こえませんでした','スマホに近づいて、もう少し大きな声で。'],'network':['音声認識に接続できません','ネット接続を確認してください。'],'audio-capture':['マイクが見つかりません','他のアプリがマイクを使っていないか確認してください。'],'service-not-allowed':['音声認識が許可されていません','iPhone：設定 → 一般 → キーボード →「音声入力」をオン。設定 → Safari → マイク を「許可」にしてから再読み込みしてください。'],'language-not-supported':['英語の音声認識が使えません','端末の音声入力の言語に English を追加してください。']}[err]||['聞き取れませんでした',`ボタンを押してから一呼吸おいて、はっきり発音してください。${err?'（エラー：'+err+'）':''}`];
     showMsg(m[0],m[1]);return;
   }
   const c=cat(), n=base;
