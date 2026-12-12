@@ -33,6 +33,7 @@ select{min-height:44px;border-radius:12px;border:1px solid var(--line);backgroun
   <div class="ctl">
     <label for="strict" style="font-size:14px;color:var(--sub)">判定</label>
     <select id="strict"><option value="0">普通</option><option value="1">厳しい</option><option value="2">鬼</option></select>
+    <select id="engine" aria-label="音声認識"><option value="auto">音声：自動</option><option value="browser">音声：ブラウザ</option><option value="whisper">音声：端末内AI</option></select>
     <button id="calBtn">キャリブレーション</button>
   </div>
 </div></header>
@@ -297,8 +298,8 @@ async function start(){
   }catch(e){msg.textContent='モデルを読み込めません。ネット接続を確認してください。（'+e.message+'）';$('#startBtn').disabled=false;return}
   $('#startOv').style.display='none';
   $('#recBtn').disabled=false;
-  if(!SR)showMsg('このブラウザは音声認識に対応していません','Android／PC は Chrome、iPhone は Safari で開いてください。口の動きのメーターだけは動きます。');
   loop();
+  if(useWhisper())loadASR().catch(()=>{});
   if(!calib)setTimeout(calibrate,600);
 }
 $('#startBtn').onclick=start;
@@ -391,19 +392,55 @@ const NUM={'1':'one','2':'two','3':'three','4':'four','5':'five','8':'eight'};
 const norm=s=>s.toLowerCase().replace(/[’]/g,"'").replace(/[^a-z0-9' ]/g,' ').split(/\s+/).filter(Boolean).map(w=>NUM[w]||w);
 let timer=null, recObj=null;
 
+/* ---------- speech engines ---------- */
+const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let engine=load('hs.engine','auto'), srBroken=false;
+$('#engine').value=engine;
+$('#engine').onchange=e=>{engine=e.target.value;save('hs.engine',engine);srBroken=false;if(useWhisper()&&fl)loadASR().catch(()=>{})};
+const useWhisper=()=>engine==='whisper'||(engine==='auto'&&(isIOS||!SR||srBroken));
+let asr=null,asrLoading=null;
+const TURL='https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2/dist/transformers.min.js';
+function loadASR(){
+  if(asr)return Promise.resolve(asr);
+  if(asrLoading)return asrLoading;
+  const prog={};
+  asrLoading=(async()=>{
+    const T=await import(TURL);
+    T.env.allowLocalModels=false;
+    asr=await T.pipeline('automatic-speech-recognition','onnx-community/whisper-tiny.en',{
+      device:'wasm',dtype:{encoder_model:'fp32',decoder_model_merged:'q4'},
+      progress_callback:x=>{if(x.status==='progress'&&x.total){prog[x.file]=[x.loaded,x.total];
+        let l=0,t=0;for(const k in prog){l+=prog[k][0];t+=prog[k][1]}
+        const el=$('#asrMsg');if(el)el.textContent=`端末内AI（音声認識）を準備中… ${Math.round(l/1048576)} / ${Math.round(t/1048576)} MB`}}
+    });
+    const el=$('#asrMsg');if(el)el.textContent='端末内AIの準備ができました。';
+    return asr;
+  })();
+  asrLoading.catch(()=>{asrLoading=null});
+  return asrLoading;
+}
+let micStream=null,actx=null,stopFn=null,finished=true;
+
 $('#recBtn').onclick=()=>{
-  if(recording){try{recObj&&recObj.stop()}catch(e){}return}
-  if(!SR){showMsg('音声認識が使えません','Android／PC は Chrome、iPhone は Safari で開いてください。');return}
+  if(recording){stopFn&&stopFn();return}
+  if(!finished)return; // still transcribing
+  if(!useWhisper()&&!SR){showMsg('音声認識が使えません','上の「音声」を「端末内AI」に切り替えてください。');return}
   const it=item();
   base=baseline();
   st={max:{tongue:0,bite:0,round:0,open:0},minGap:9,maxWidth:0,frames:0};
-  recording=true;document.body.classList.add('rec');$('#recBtn').textContent='■ 停止';
-  $('#result').innerHTML='<p style="font-size:18px;font-weight:700">🎙 どうぞ、はっきり発音してください…</p>';
+  finished=false;
+  if(useWhisper())recWhisper(it);else recBrowser(it);
+};
+function startUI(){recording=true;document.body.classList.add('rec');$('#recBtn').textContent='■ 停止';
+  $('#result').innerHTML='<p style="font-size:18px;font-weight:700" id="live">🎙 どうぞ、はっきり発音してください…</p><p class="note" id="asrMsg"></p>'}
+function stopUI(){recording=false;document.body.classList.remove('rec');$('#recBtn').textContent='● 録音して判定'}
+
+function recBrowser(it){
+  startUI();
   let got=null,err=null,silence=null,ended=false;
-  const r=new SR();recObj=r;r.lang='en-US';r.interimResults=true;r.maxAlternatives=5;r.continuous=true;
-  const stopNow=()=>{try{r.stop()}catch(e){}};
+  const r=new SR();r.lang='en-US';r.interimResults=true;r.maxAlternatives=5;r.continuous=true;
+  const stopNow=()=>{try{r.stop()}catch(e){}};stopFn=stopNow;
   r.onresult=e=>{
-    // iPhone Safari often sends only interim results, so keep the latest text whether final or not
     const res=[...e.results];
     const text=res.map(x=>x[0].transcript).join(' ').replace(/\s+/g,' ').trim();
     if(!text)return;
@@ -411,25 +448,67 @@ $('#recBtn').onclick=()=>{
     const conf=allFinal?Math.min(...res.map(x=>x[0].confidence||0)):0;
     const alts=res.length===1?[...res[0]].map(a=>({t:a.transcript.trim(),c:allFinal?a.confidence:0})):[];
     got=[{t:text,c:conf},...alts.slice(1)];
-    $('#result').innerHTML=`<p style="font-size:18px;font-weight:700">🎙 聞き取り中：${esc(text)}</p>`;
+    $('#live').textContent='🎙 聞き取り中：'+text;
     clearTimeout(silence);silence=setTimeout(stopNow,it.s?1600:1100);
   };
   r.onerror=e=>{err=e.error};
-  r.onend=()=>{if(ended)return;ended=true;clearTimeout(silence);finish(it,got,err)};
-  try{r.start()}catch(e){err='start';finish(it,null,err);return}
+  r.onend=()=>{if(ended)return;ended=true;clearTimeout(silence);
+    if(!got&&engine==='auto'&&['aborted','audio-capture','service-not-allowed'].includes(err)){
+      srBroken=true;stopUI();clearTimeout(timer);finished=true;
+      showMsg('端末内AIの音声認識に切り替えます','この端末ではブラウザの音声認識がカメラと同時に使えないため、端末内で動くAIに切り替えました。準備ができたら、もう一度「録音して判定」を押してください。');
+      $('#result').insertAdjacentHTML('beforeend','<p class="note" id="asrMsg"></p>');
+      loadASR().catch(e=>showMsg('端末内AIを読み込めません',e.message));return}
+    finish(it,got,err)};
+  try{r.start()}catch(e){finish(it,null,'start');return}
   timer=setTimeout(stopNow,it.s?10000:6000);
-};
+}
+
+async function recWhisper(it){
+  try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}
+  if(!asr)loadASR().catch(()=>{});
+  try{if(!micStream)micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+  catch(e){finished=true;showMsg('マイクが使えません','ブラウザの設定でマイクを「許可」にして、ページを再読み込みしてください。');return}
+  startUI();
+  if(!asr)$('#asrMsg').textContent='端末内AI（音声認識）を準備中…（初回のみ約40MB）';
+  const src=actx.createMediaStreamSource(micStream),proc=actx.createScriptProcessor(4096,1,1);
+  const chunks=[];let speaking=false,lastLoud=0,peak=0,done=false;
+  const stopNow=()=>{if(done)return;done=true;clearTimeout(timer);try{src.disconnect();proc.disconnect()}catch(e){}stopUI();transcribe()};
+  stopFn=stopNow;
+  proc.onaudioprocess=e=>{
+    if(done)return;
+    const d=e.inputBuffer.getChannelData(0);chunks.push(new Float32Array(d));
+    let s=0;for(let i=0;i<d.length;i++)s+=d[i]*d[i];const rms=Math.sqrt(s/d.length);peak=Math.max(peak,rms);
+    const now=performance.now();
+    if(rms>.02){if(!speaking)$('#live').textContent='🎙 録音中…';speaking=true;lastLoud=now}
+    if(speaking&&now-lastLoud>(it.s?1300:900))stopNow();
+  };
+  src.connect(proc);proc.connect(actx.destination);
+  timer=setTimeout(stopNow,it.s?10000:6000);
+  async function transcribe(){
+    if(peak<.015){finish(it,null,'no-speech');return}
+    const n=chunks.reduce((a,c)=>a+c.length,0),all=new Float32Array(n);let o=0;for(const c of chunks){all.set(c,o);o+=c.length}
+    const ratio=actx.sampleRate/16000,m=Math.floor(n/ratio),pcm=new Float32Array(m);
+    for(let i=0;i<m;i++){const x=i*ratio,j=Math.floor(x),f=x-j;pcm[i]=all[j]*(1-f)+(all[j+1]||0)*f}
+    $('#result').innerHTML='<p style="font-size:18px;font-weight:700">⏳ 判定中…</p><p class="note" id="asrMsg"></p>';
+    try{
+      const model=await loadASR();
+      const out=await model(pcm);
+      const text=String(out.text||'').replace(/\[.*?\]|\(.*?\)/g,'').trim();
+      finish(it,text?[{t:text,c:.85,w:1}]:null,text?null:'no-speech');
+    }catch(e){finish(it,null,'asr:'+e.message)}
+  }
+}
 
 function finish(it,got,err){
-  if(!recording)return;
-  clearTimeout(timer);recording=false;recObj=null;document.body.classList.remove('rec');$('#recBtn').textContent='● 録音して判定';
+  if(finished)return;finished=true;
+  clearTimeout(timer);stopFn=null;stopUI();
   if(!got||!got.length){
     const m={'not-allowed':['マイクが使えません','ブラウザの設定でマイクを許可してください。'],'no-speech':['声が聞こえませんでした','スマホに近づいて、もう少し大きな声で。'],'network':['音声認識に接続できません','ネット接続を確認してください。'],'audio-capture':['マイクが見つかりません','他のアプリがマイクを使っていないか確認してください。'],'service-not-allowed':['音声認識が許可されていません','iPhone：設定 → 一般 → キーボード →「音声入力」をオン。設定 → Safari → マイク を「許可」にしてから再読み込みしてください。'],'language-not-supported':['英語の音声認識が使えません','端末の音声入力の言語に English を追加してください。']}[err]||['聞き取れませんでした',`ボタンを押してから一呼吸おいて、はっきり発音してください。${err?'（エラー：'+err+'）':''}`];
     showMsg(m[0],m[1]);return;
   }
   const c=cat(), n=base;
   /* speech */
-  const top=got[0];const cKnown=top.c>0;const conf=cKnown?top.c:.75;
+  const top=got[0];const cKnown=top.c>0&&!top.w;const conf=cKnown?top.c:top.w?top.c:.75;
   const cf=clamp((conf-CM[strict])/(1-CM[strict]));
   let sp=0,spOk=false,heardHtml='',spNote='';
   if(it.s){
@@ -485,7 +564,7 @@ function finish(it,got,err){
     <div><div class="score" style="color:${col}">${tot}<small> /100</small></div>
       <span class="stamp" style="background:${col}">${pass?'合格':'不合格'}</span>
       <div style="font-size:13px;color:var(--sub);margin-top:6px">合格ライン ${PASS[strict]}（${['普通','厳しい','鬼'][strict]}）</div></div>
-    <div class="sub2"><div>音（音声認識）<strong>${sp}</strong>${cKnown?`確信度 ${Math.round(conf*100)}%`:'確信度：取得不可'}</div>
+    <div class="sub2"><div>音（音声認識）<strong>${sp}</strong>${top.w?'端末内AIで判定':cKnown?`確信度 ${Math.round(conf*100)}%`:'確信度：取得不可'}</div>
       <div>口の形（カメラ）<strong>${mouth==null?'—':mouth}</strong>${chs.length?`${res.filter(r=>r.ok).length}/${res.length} 項目クリア`:'この問題は音のみ'}</div></div>
   </div>
   <div class="heard">${heardHtml}</div>
