@@ -224,7 +224,7 @@ const CATS=[
 
 /* ---------- state ---------- */
 let strict=+load('hs.strict',1); $('#strict').value=strict;
-let calib=load('hs.calib',null);
+let calib=load('hs.calib2',null);
 let best=load('hs.best',{});
 let ci=Math.min(load('hs.cat',0),CATS.length-1), ii=0;
 let fl=null, video=$('#video'), cv=$('#cv'), ctx=cv.getContext('2d');
@@ -320,7 +320,8 @@ function loop(){
   (r.faceBlendshapes[0]?.categories||[]).forEach(c=>bs[c.categoryName]=c.score);
   const p=i=>[L[i].x*vw,L[i].y*vh], d=(a,b)=>{const A=p(a),B=p(b);return Math.hypot(A[0]-B[0],A[1]-B[1])};
   const iod=d(33,263);
-  cur={tongue:bs.tongueOut||0,bite:bs.mouthRollLower||0,round:Math.max(bs.mouthPucker||0,bs.mouthFunnel||0),open:bs.jawOpen||0,gap:d(13,14)/iod,width:d(61,291)/iod};
+  const pink=tonguePixels(L,vw,vh,d(13,14)/iod,bs.jawOpen||0);
+  cur={tongue:Math.max(bs.tongueOut||0,pink),bite:bs.mouthRollLower||0,round:Math.max(bs.mouthPucker||0,bs.mouthFunnel||0),open:bs.jawOpen||0,gap:d(13,14)/iod,width:d(61,291)/iod};
   $('#face').textContent=recording?'● 判定中':'顔を検出中';
   if(!recording){hist.push(cur);if(hist.length>45)hist.shift()}
   if(collector)collector(cur);
@@ -339,6 +340,27 @@ function loop(){
     const ch=chs.find(c=>c.m===m);
     e.classList.toggle('hit',!!ch&&ch.t==='peak'&&meterVal(m,n,ch.k)>=1);
   }
+}
+const mc=document.createElement('canvas');mc.width=64;mc.height=40;const mctx=mc.getContext('2d',{willReadFrequently:true});
+function tonguePixels(L,vw,vh,gap,jaw){
+  if(gap<.025)return 0;
+  const pts=INN.map(i=>[L[i].x*vw,L[i].y*vh]);
+  const cx=pts.reduce((a,p)=>a+p[0],0)/pts.length,cy=pts.reduce((a,p)=>a+p[1],0)/pts.length;
+  const sp=pts.map(p=>[cx+(p[0]-cx)*.72,cy+(p[1]-cy)*.72]);
+  let x0=Math.min(...sp.map(p=>p[0])),x1=Math.max(...sp.map(p=>p[0])),y0=Math.min(...sp.map(p=>p[1])),y1=Math.max(...sp.map(p=>p[1]));
+  if(x1-x0<4||y1-y0<2)return 0;
+  try{mctx.drawImage(video,x0,y0,x1-x0,y1-y0,0,0,64,40)}catch(e){return 0}
+  const px=mctx.getImageData(0,0,64,40).data;
+  const poly=sp.map(p=>[(p[0]-x0)/(x1-x0)*64,(p[1]-y0)/(y1-y0)*40]);
+  let tot=0,hit=0;
+  for(let y=0;y<40;y+=2)for(let x=0;x<64;x+=2){
+    let inside=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const a=poly[i],b=poly[j];if((a[1]>y)!==(b[1]>y)&&x<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])inside=!inside}
+    if(!inside)continue;tot++;
+    const o=(y*64+x)*4,r=px[o],g=px[o+1],b=px[o+2];
+    if(r>85&&r>g*1.35&&r>b*1.15&&!(r>200&&g>170&&b>160))hit++;
+  }
+  if(tot<20)return 0;
+  return (hit/tot)*(1-clamp(jaw/.6))*.9;
 }
 function meterVal(m,n,k){
   if(!cur)return 0;
@@ -376,7 +398,7 @@ async function calibrate(){
   }
   collector=null;
   if(calRun){
-    calib=out;save('hs.calib',calib);
+    calib=out;save('hs.calib2',calib);
     const weak=['tongue','bite','round'].filter(m=>calib[m]-calib.neutral[m]<.06);
     $('#mTitle').textContent='完了';
     $('#mText').textContent=weak.length?`${weak.map(m=>({tongue:'舌出し',bite:'下唇',round:'唇の丸め'})[m]).join('・')}の動きがほとんど検出されませんでした。明るい場所で、もっと大きく動かしてやり直すと判定が安定します。`:'あなたの口の動きの幅を記録しました。これを基準に厳しく判定します。';
@@ -420,6 +442,36 @@ function loadASR(){
   return asrLoading;
 }
 let micStream=null,actx=null,stopFn=null,finished=true;
+// Compare how likely the recording is to be the target word versus the words a Japanese speaker tends to produce instead
+async function forcedScore(pipe,clip,it,freeText){
+  const T=await import(TURL);
+  const tok=pipe.tokenizer,model=pipe.model;
+  const id=(t,d)=>{try{const v=tok.model.tokens_to_ids.get(t);return v==null?d:v}catch(e){return d}};
+  const SOT=id('<|startoftranscript|>',50257),NOTS=id('<|notimestamps|>',50362),EOT=id('<|endoftext|>',50256);
+  const cap=w=>w.charAt(0).toUpperCase()+w.slice(1);
+  const cands=[],seen=new Set();
+  const add=(w,role)=>{const k=norm(w).join('');if(!k||seen.has(k))return;seen.add(k);cands.push({w,role})};
+  add(it.w,'t');(it.acc||[]).forEach(w=>add(w,'t'));
+  (it.conf||[]).slice(0,3).forEach(w=>add(w,'c'));
+  if(freeText)add(freeText.replace(/[.!?。]+$/,''),'f');
+  const {input_features}=await pipe.processor(clip);
+  for(const c of cands){
+    const body=tok.encode(' '+cap(c.w.replace(/[.!?]+$/,''))+'.',{add_special_tokens:false});
+    const ids=[SOT,NOTS,...body,EOT];
+    const dec=new T.Tensor('int64',BigInt64Array.from(ids.slice(0,-1).map(BigInt)),[1,ids.length-1]);
+    const outp=await model({input_features,decoder_input_ids:dec});
+    const lg=outp.logits,V=lg.dims[2],d=lg.data;let sum=0;
+    for(let i=1;i<ids.length-1;i++){
+      const off=i*V;let mx=-Infinity;for(let v=0;v<V;v++)if(d[off+v]>mx)mx=d[off+v];
+      let z=0;for(let v=0;v<V;v++)z+=Math.exp(d[off+v]-mx);
+      sum+=d[off+ids[i+1]]-mx-Math.log(z);
+    }
+    c.s=sum;
+  }
+  const mx=Math.max(...cands.map(c=>c.s));let z=0;cands.forEach(c=>{c.p=Math.exp(c.s-mx);z+=c.p});cands.forEach(c=>c.p/=z);
+  cands.sort((a,b)=>b.p-a.p);
+  return {pT:cands.filter(c=>c.role==='t').reduce((a,c)=>a+c.p,0),best:cands[0],list:cands};
+}
 
 $('#recBtn').onclick=()=>{
   if(recording){stopFn&&stopFn();return}
@@ -490,11 +542,20 @@ async function recWhisper(it){
     const ratio=actx.sampleRate/16000,m=Math.floor(n/ratio),pcm=new Float32Array(m);
     for(let i=0;i<m;i++){const x=i*ratio,j=Math.floor(x),f=x-j;pcm[i]=all[j]*(1-f)+(all[j+1]||0)*f}
     $('#result').innerHTML='<p style="font-size:18px;font-weight:700">⏳ 判定中…</p><p class="note" id="asrMsg"></p>';
+    // trim to the spoken part and pad with silence so short words are heard in full
+    let a0=0,a1=pcm.length;const win=320,thr=Math.max(.008,peak*.15);
+    const loud=i=>{let s=0;for(let k=i;k<Math.min(i+win,pcm.length);k++)s+=pcm[k]*pcm[k];return Math.sqrt(s/win)>thr};
+    while(a0<a1&&!loud(a0))a0+=win;while(a1>a0&&!loud(Math.max(0,a1-win)))a1-=win;
+    a0=Math.max(0,a0-3200);a1=Math.min(pcm.length,a1+3200);
+    const pad=4800,clip=new Float32Array(a1-a0+pad*2);clip.set(pcm.subarray(a0,a1),pad);
     try{
-      const model=await loadASR();
-      const out=await model(pcm);
+      const pipe=await loadASR();
+      const out=await pipe(clip);
       const text=String(out.text||'').replace(/\[.*?\]|\(.*?\)/g,'').trim();
-      finish(it,text?[{t:text,c:.85,w:1}]:null,text?null:'no-speech');
+      let fs=null;
+      if(!it.s){try{fs=await forcedScore(pipe,clip,it,text)}catch(e){console.log('forced scoring failed',e)}}
+      if(!text&&!fs){finish(it,null,'no-speech');return}
+      finish(it,[{t:text||'（無音）',c:.85,w:1,fs}],null);
     }catch(e){finish(it,null,'asr:'+e.message)}
   }
 }
@@ -516,6 +577,13 @@ function finish(it,got,err){
     spOk=ratio===1;sp=Math.round(100*ratio**2*(.7+.3*cf));
     heardHtml=tw.map((w,i)=>`<span class="${ok[i]?'o':'x'}">${esc(w)}</span>`).join(' ');
     spNote=`認識：「${esc(top.t)}」`+(spOk?'':`。赤い単語が認識されませんでした（${tw.length-hit}語）。`);
+  }else if(top.fs){
+    const PT=[.5,.7,.85],f=top.fs,b=f.best;
+    spOk=f.pT>=PT[strict];sp=Math.round(100*f.pT);
+    heardHtml=`<span class="${spOk?'o':'x'}">${esc(b.role==='t'?it.w:b.w)}</span>`;
+    const rival=f.list.find(c=>c.role!=='t');
+    spNote=`「${esc(it.w)}」に聞こえる確率 ${Math.round(f.pT*100)}%（合格には ${Math.round(PT[strict]*100)}% 以上）`+(rival?`。次に近い候補：「${esc(rival.w)}」${Math.round(rival.p*100)}%`:'')+`。自由に聞き取った結果：「${esc(top.t)}」`;
+    if(!spOk)spNote+='。'+(b.role==='c'?c.conf:'狙いの単語として、はっきり聞き取れていません。');
   }else{
     const tg=[it.w,...(it.acc||[])].map(x=>norm(x).join(''));
     const hn=norm(top.t).join('');
