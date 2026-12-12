@@ -278,16 +278,46 @@ $('#strict').onchange=e=>{strict=+e.target.value;save('hs.strict',strict);render
 $('#playBtn').onclick=()=>{
   try{const u=new SpeechSynthesisUtterance(item().w);u.lang='en-US';u.rate=.8;
   const v=speechSynthesis.getVoices().find(v=>/en[-_]US/i.test(v.lang));if(v)u.voice=v;
-  speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}
+  u.onend=()=>setTimeout(healCamera,200);speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}
 };
 
 /* ---------- vision ---------- */
+// Ask for camera and microphone together, once. On iPhone a second request stops the camera that is already running.
+let camBusy=false,lastRestart=0,wantAudio=false;
+async function startCamera(withAudio){
+  camBusy=true;wantAudio=wantAudio||withAudio;
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},
+      audio:wantAudio?{echoCancellation:true,noiseSuppression:true}:false});
+    const old=video.srcObject;
+    video.srcObject=stream;
+    if(old&&old!==stream)old.getTracks().forEach(t=>{if(!stream.getTracks().includes(t))t.stop()});
+    stream.getTracks().forEach(t=>t.onended=()=>setTimeout(healCamera,300));
+    micStream=stream.getAudioTracks().length?new MediaStream(stream.getAudioTracks()):null;
+    await video.play().catch(()=>{});
+  }finally{camBusy=false}
+}
+// Bring the camera back if the phone paused or ended it (お手本の再生、画面ロック、通知など)
+async function healCamera(){
+  if(camBusy||!fl&&!video.srcObject)return;
+  const st0=video.srcObject,vt=st0&&st0.getVideoTracks()[0],at=st0&&st0.getAudioTracks()[0];
+  const dead=!vt||vt.readyState==='ended'||(wantAudio&&(!at||at.readyState==='ended'));
+  if(dead){
+    if(recording||performance.now()-lastRestart<2500)return;
+    lastRestart=performance.now();
+    try{await startCamera(wantAudio)}catch(e){$('#face').textContent='カメラが止まりました。タップで再開';}
+  }else if(video.paused){video.play().catch(()=>{})}
+}
+setInterval(healCamera,1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)setTimeout(healCamera,300)});
+$('#mirror').addEventListener('click',()=>{if(fl)healCamera()});
+
 async function start(){
   const msg=$('#loadMsg'); $('#startBtn').disabled=true;
   try{
     msg.textContent='カメラを起動中…';
-    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
-    video.srcObject=stream; await video.play();
+    await startCamera(useWhisper());
   }catch(e){msg.textContent='カメラを使えません：'+(e.name==='NotAllowedError'?'カメラの許可をオンにしてください。':e.message)+'（HTTPS で開く必要があります）';$('#startBtn').disabled=false;return}
   try{
     msg.textContent='口の動きを読む AI モデルを読み込み中…（初回は数秒）';
@@ -518,7 +548,7 @@ function recBrowser(it){
 async function recWhisper(it){
   try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();actx.resume()}catch(e){}
   if(!asr)loadASR().catch(()=>{});
-  try{if(!micStream)micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}})}
+  try{const at=micStream&&micStream.getAudioTracks()[0];if(!at||at.readyState==='ended')await startCamera(true)}
   catch(e){finished=true;showMsg('マイクが使えません','ブラウザの設定でマイクを「許可」にして、ページを再読み込みしてください。');return}
   startUI();
   if(!asr)$('#asrMsg').textContent='端末内AI（音声認識）を準備中…（初回のみ約40MB）';
