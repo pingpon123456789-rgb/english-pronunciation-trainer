@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>英語発音トレーナー</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#eef2f4);--sub:light-dark(#55606a,#9fb0ba);--red:#e3120b;--slate:#2e6f8e;--panel:light-dark(#e3ecf0,#1a2a32);--line:light-dark(#cdd9df,#2a3d47);--ok:#1f8a4c;--ng:#e3120b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,"Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:var(--panel)}
+button:focus-visible,select:focus-visible{outline:3px solid var(--slate);outline-offset:2px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:1px solid var(--line)}
+header .wrap{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding-block:12px}
+.tab{background:var(--red);color:#fff;font-weight:800;font-size:13px;padding:4px 10px;border-radius:6px}
+h1{font-size:22px;line-height:1.1;margin:0;flex:1;font-weight:900}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+select{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);padding:0 10px;font-size:16px}
+</style>
+<header><div class="wrap">
+  <span class="tab">口と音で判定</span>
+  <h1>英語発音トレーナー</h1>
+  <div class="ctl">
+    <label for="strict" style="font-size:14px;color:var(--sub)">判定</label>
+    <select id="strict"><option value="0">普通</option><option value="1">厳しい</option><option value="2">鬼</option></select>
+    <button id="calBtn">キャリブレーション</button>
+  </div>
+</div></header>
+
+<style>
+.cats{display:flex;gap:8px;overflow-x:auto;padding:12px 0;scrollbar-width:none}
+.cats button{flex:none;font-weight:700;font-size:15px}
+.cats button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+</style>
+<nav class="wrap"><div class="cats" id="cats"></div></nav>
+
+<style>
+.main{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:20px;align-items:start}
+@media(max-width:800px){.main{grid-template-columns:minmax(0,1fr)}}
+.mirror{position:relative;background:#0b1114;border-radius:18px;overflow:hidden;aspect-ratio:4/3}
+.mirror video,.mirror canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.overlay{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#fff;padding:20px;background:rgba(11,17,20,.82)}
+.overlay p{margin:8px 0 16px;color:#c9d6dc;font-size:15px}
+.overlay button{background:var(--red);color:#fff;font-weight:800;font-size:18px;padding:0 28px;min-height:52px}
+.badge{position:absolute;left:10px;top:10px;font-size:13px;font-weight:700;background:rgba(0,0,0,.55);color:#fff;padding:4px 10px;border-radius:20px}
+.recring{position:absolute;inset:0;border:6px solid var(--red);border-radius:18px;opacity:0;pointer-events:none}
+.rec .recring{opacity:1;animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.meters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 14px;margin-top:12px}
+.meter{font-size:13px;color:var(--sub);opacity:.45}
+.meter.on{opacity:1;color:var(--ink);font-weight:700}
+.bar{position:relative;height:10px;background:var(--panel);border-radius:6px;margin-top:3px;overflow:hidden}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:var(--slate);border-radius:6px;transition:width .08s}
+.bar b{position:absolute;top:-2px;bottom:-2px;width:2px;left:66.7%;background:var(--ink)}
+.meter.avoid .bar i{background:var(--red)}
+.meter.hit .bar i{background:var(--ok)}
+</style>
+<main class="wrap main">
+<section>
+  <div class="mirror" id="mirror">
+    <video id="video" playsinline muted></video>
+    <canvas id="cv"></canvas>
+    <div class="recring"></div>
+    <span class="badge" id="face">カメラ停止中</span>
+    <div class="overlay" id="startOv"><div>
+      <strong style="font-size:20px">カメラとマイクを使います</strong>
+      <p>顔全体が入るように、明るい場所でスマホを正面に構えてください。</p>
+      <button id="startBtn">練習を始める</button>
+      <p id="loadMsg" style="margin-top:14px"></p>
+    </div></div>
+  </div>
+  <div class="meters" id="meters"></div>
+</section>
+
+<style>
+.card{background:var(--panel);border-radius:18px;padding:20px}
+.word{font-size:clamp(36px,8vw,52px);line-height:1.05;font-weight:800;margin:4px 0;word-break:normal;overflow-wrap:anywhere}
+.ipa{color:var(--sub);font-size:17px}
+.tip{margin:12px 0 0;font-size:15px}
+.req{margin:10px 0 0;padding:0;list-style:none;font-size:14px}
+.req li{padding:2px 0}
+.req li::before{content:"● ";color:var(--slate)}
+.req li.av::before{content:"✕ ";color:var(--red)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+#recBtn{flex:1;background:var(--red);color:#fff;font-weight:900;font-size:19px;min-height:60px}
+#recBtn:disabled{opacity:.4}
+.rec #recBtn{background:var(--ink);color:var(--bg)}
+.nav{display:flex;gap:8px;margin-top:10px}
+.nav button{flex:1}
+.note{font-size:13px;color:var(--sub);margin-top:10px}
+</style>
+<section>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--sub)"><span id="catName"></span><span id="pos"></span></div>
+    <div class="word" id="word">think</div>
+    <div class="ipa" id="ipa"></div>
+    <p class="tip" id="tip"></p>
+    <ul class="req" id="req"></ul>
+    <div class="row">
+      <button id="playBtn">▶ お手本</button>
+      <button id="recBtn" disabled>● 録音して判定</button>
+    </div>
+    <div class="nav"><button id="prevBtn">← 前へ</button><button id="nextBtn">次へ →</button></div>
+    <div class="note" id="calNote"></div>
+  </div>
+</section>
+</main>
+
+<style>
+.result{margin-top:20px}
+.res{display:grid;grid-template-columns:auto minmax(0,1fr);gap:20px;align-items:center;border-top:4px solid var(--ink);padding-top:16px}
+@media(max-width:520px){.res{grid-template-columns:minmax(0,1fr)}}
+.score{font-size:72px;font-weight:800;line-height:1}
+.score small{font-size:20px;color:var(--sub)}
+.stamp{display:inline-block;font-weight:900;font-size:18px;padding:4px 12px;border-radius:8px;color:#fff;margin-top:6px}
+.sub2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.sub2 div{background:var(--panel);border-radius:12px;padding:10px 12px}
+.sub2 strong{font-size:28px;display:block;line-height:1.1}
+.heard{font-size:20px;font-weight:700;margin:14px 0 4px;overflow-wrap:anywhere}
+.heard .x{color:var(--ng);text-decoration:line-through}
+.heard .o{color:var(--ok)}
+.checks{list-style:none;padding:0;margin:10px 0}
+.checks li{display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.checks li span:first-child{font-weight:900;width:1.4em;flex:none}
+.adv{background:var(--panel);border-left:4px solid var(--red);border-radius:8px;padding:12px 14px;margin-top:10px;font-size:15px}
+.adv p{margin:4px 0}
+</style>
+<section class="wrap result" id="result" aria-live="polite"></section>
+
+<style>
+.list{margin:28px auto 12px}
+.list h2{font-size:20px;margin:0 0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{font-size:15px;display:flex;gap:6px;align-items:center}
+.chips button[aria-current=true]{outline:2px solid var(--ink)}
+.chips em{font-style:normal;font-size:12px;font-weight:800;padding:1px 6px;border-radius:6px;background:var(--bg)}
+.chips em.p{background:var(--ok);color:#fff}
+footer{font-size:13px;color:var(--sub);padding:20px 16px 40px;max-width:1100px;margin:0 auto;border-top:1px solid var(--line)}
+</style>
+<section class="wrap list"><h2>このカテゴリの単語</h2><div class="chips" id="chips"></div></section>
+
+<style>
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;place-items:center;padding:16px;z-index:10}
+.modal.show{display:grid}
+.mbox{background:var(--bg);border-radius:18px;padding:22px;max-width:440px;width:100%;text-align:center}
+.mbox h3{margin:0 0 6px;font-size:20px}
+.count{font-size:64px;font-weight:800;line-height:1.1;color:var(--red)}
+</style>
+<div class="modal" id="modal"><div class="mbox">
+  <h3 id="mTitle">キャリブレーション</h3>
+  <p id="mText"></p>
+  <div class="count" id="mCount"></div>
+  <div class="row" style="justify-content:center"><button id="mClose">閉じる</button></div>
+</div></div>
+
+<footer>
+判定のしくみ：マイクの音声をブラウザの英語音声認識（en-US）で聞き取り、狙った単語どおりに認識されたかと、その信頼度で「音」を採点します。カメラでは顔の特徴点（MediaPipe）から舌出し・下唇・唇の丸め・開き・閉鎖・横引きを測り、音ごとに必要な口の形ができたかを判定します。どちらかが不合格だと総合点に上限がかかります。舌の動きは口の外に見えている分しか測れないため、最初にキャリブレーションをすると判定が正確になります。対応ブラウザ：Android／PCの Chrome、iPhoneの Safari（HTTPSで開いた場合）。
+</footer>
+
+<script type="module">
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const load=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+const VER='0.10.14';
+const VURL=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/vision_bundle.mjs`;
+const WASM=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/wasm`;
+const MODEL='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+/* ---------- lessons ---------- */
+const P=(m,l,k)=>({m,t:'peak',l,k:k||1}), A=(m,l)=>({m,t:'avoid',l});
+const CATS=[
+ {id:'th',name:'TH',tip:'舌先を上下の前歯で軽くはさみ、すき間から息（θ）か声（ð）を出します。「ス」「ズ」「ト」になったら不合格。',
+  conf:'S／Z／T の音になっています。舌先を歯の間に出したまま息を流しましょう。',
+  checks:[P('tongue','舌先を歯の間から出す')],
+  items:[{w:'think',ipa:'/θɪŋk/',conf:['sink','sync','zinc','thing']},{w:'three',ipa:'/θriː/',conf:['tree','free','sree']},{w:'thank you',ipa:'/θæŋk juː/',conf:['sank you','tank you']},{w:'this',ipa:'/ðɪs/',conf:['dis','zis','miss']},{w:'mother',ipa:'/ˈmʌðər/',conf:['mudder','moser']},{w:'both',ipa:'/boʊθ/',conf:['boat','boss','bose']}]},
+ {id:'fv',name:'F・V',tip:'上の前歯を下唇の内側に軽く乗せ、こすれる音を出します。日本語の「フ」（両唇）や「ブ」では不合格。',
+  conf:'H／B の音になっています。上の歯を下唇に当ててから息（F）や声（V）を出しましょう。',
+  checks:[P('bite','上の前歯を下唇に当てる')],
+  items:[{w:'five',ipa:'/faɪv/',acc:['5'],conf:['hive','fight']},{w:'very',ipa:'/ˈveri/',conf:['berry','bury']},{w:'coffee',ipa:'/ˈkɔːfi/',conf:['copy','coppy']},{w:'love',ipa:'/lʌv/',conf:['rub','lub','love you']},{w:'video',ipa:'/ˈvɪdioʊ/',conf:['bidet']},{w:'fine',ipa:'/faɪn/',conf:['hine','pine']}]},
+ {id:'r',name:'R',tip:'唇を少しすぼめ、舌先はどこにも付けずに奥へ引きます。日本語の「ラ」（舌先で弾く）では L に聞こえます。',
+  conf:'L に聞こえています。舌先をどこにも付けず、唇を少し丸めましょう。',
+  checks:[P('round','唇を少しすぼめる',.7),A('tongue','舌を歯より前に出さない')],
+  items:[{w:'right',ipa:'/raɪt/',acc:['write','rite'],conf:['light','lite']},{w:'red',ipa:'/red/',acc:['read'],conf:['led','lead']},{w:'road',ipa:'/roʊd/',acc:['rode'],conf:['load','lord']},{w:'rice',ipa:'/raɪs/',conf:['lice']},{w:'really',ipa:'/ˈriːəli/',conf:['lily','leary']},{w:'correct',ipa:'/kəˈrekt/',conf:['collect']}]},
+ {id:'l',name:'L',tip:'舌先を上の前歯の裏の歯ぐきにしっかり付けたまま声を出します。唇は丸めません。',
+  conf:'R に聞こえています。舌先を上の歯ぐきに付けて、唇は丸めないように。',
+  checks:[A('round','唇をすぼめない（R にしない）'),P('open','口を開けて舌先を見せる位置へ',.5)],
+  items:[{w:'light',ipa:'/laɪt/',acc:['lite'],conf:['right','write']},{w:'late',ipa:'/leɪt/',conf:['rate','wait']},{w:'lead',ipa:'/liːd/',conf:['read','reed']},{w:'lady',ipa:'/ˈleɪdi/',conf:['ready','radi']},{w:'little',ipa:'/ˈlɪtəl/',conf:['riddle','rittle']},{w:'live',ipa:'/lɪv/',conf:['rib','leave']}]},
+ {id:'lr',name:'L / R ペア',tip:'ペアの単語を言い分けます。音声認識が相手の単語に聞き取ったら即不合格です。',
+  conf:'ペアの相手の単語に聞こえています。L は舌先を歯ぐきに、R は付けずに唇を丸めます。',
+  checks:[],
+  items:[{w:'glass',ipa:'/ɡlæs/',conf:['grass'],checks:[A('round','唇をすぼめない')]},{w:'grass',ipa:'/ɡræs/',conf:['glass'],checks:[P('round','唇を少しすぼめる',.6)]},{w:'fly',ipa:'/flaɪ/',conf:['fry'],checks:[A('round','唇をすぼめない'),P('bite','F で下唇に歯を当てる')]},{w:'fry',ipa:'/fraɪ/',conf:['fly'],checks:[P('round','唇を少しすぼめる',.6),P('bite','F で下唇に歯を当てる')]},{w:'collect',ipa:'/kəˈlekt/',conf:['correct'],checks:[A('round','唇をすぼめない')]},{w:'lock',ipa:'/lɑːk/',conf:['rock'],checks:[A('round','唇をすぼめない')]},{w:'rock',ipa:'/rɑːk/',conf:['lock'],checks:[P('round','唇を少しすぼめる',.6)]}]},
+ {id:'w',name:'W',tip:'唇を「ウ」よりも強く前に突き出し、そこから一気に開きます。日本語の「ウッド」のように弱いと不合格。',
+  conf:'W の唇の丸めが弱く、別の音に聞こえています。',
+  checks:[P('round','唇を強く前に突き出す',1.1)],
+  items:[{w:'would',ipa:'/wʊd/',acc:['wood'],conf:['good','hood']},{w:'woman',ipa:'/ˈwʊmən/',conf:['human']},{w:'water',ipa:'/ˈwɔːtər/',conf:['otter']},{w:'one',ipa:'/wʌn/',acc:['won','1'],conf:['on','an']},{w:'work',ipa:'/wɜːrk/',conf:['walk','oak']},{w:'window',ipa:'/ˈwɪndoʊ/',conf:['in though']}]},
+ {id:'b',name:'B・P・M',tip:'上下の唇をぴったり閉じてから破裂させます（M は閉じたまま鼻から）。閉じきらないと V や F に聞こえます。',
+  conf:'唇の閉じが甘く、別の音に聞こえています。',
+  checks:[P('close','上下の唇を完全に閉じる')],
+  items:[{w:'berry',ipa:'/ˈberi/',acc:['bury'],conf:['very']},{w:'people',ipa:'/ˈpiːpəl/',conf:['feeble']},{w:'problem',ipa:'/ˈprɑːbləm/',conf:[]},{w:'maybe',ipa:'/ˈmeɪbi/',conf:['navy']},{w:'best',ipa:'/best/',conf:['vest']},{w:'ban',ipa:'/bæn/',conf:['van']}]},
+ {id:'ae',name:'æ（ア＋エ）',tip:'「エ」の口で唇を横に引き、あごを大きく下げて「ア」を出します。日本語の「ア」では足りません。',
+  conf:'æ が日本語の「ア」になり、別の母音に聞こえています。',
+  checks:[P('open','あごを大きく下げる'),P('spread','唇を横に引く')],
+  items:[{w:'cat',ipa:'/kæt/',conf:['cut','cot','kit']},{w:'apple',ipa:'/ˈæpəl/',conf:[]},{w:'bad',ipa:'/bæd/',conf:['bud','bed']},{w:'hat',ipa:'/hæt/',conf:['hot','hut']},{w:'back',ipa:'/bæk/',conf:['buck','bag']},{w:'black',ipa:'/blæk/',conf:['block']}]},
+ {id:'s',name:'文で練習',tip:'1語ずつ認識されます。抜けた単語や別の単語に聞こえた単語は赤で表示します。',
+  conf:'',checks:[],
+  items:[{w:'I think three is right.',s:1,checks:[P('tongue','TH で舌を出す'),P('round','R で唇を丸める',.6)]},{w:'Would you like some coffee?',s:1,checks:[P('round','W で唇を突き出す',1.1),P('bite','F で下唇に歯を当てる'),P('close','M で唇を閉じる')]},{w:'Thank you very much.',s:1,checks:[P('tongue','TH で舌を出す'),P('bite','V で下唇に歯を当てる'),P('close','M で唇を閉じる')]},{w:'The black cat is really fast.',s:1,checks:[P('tongue','TH で舌を出す'),P('spread','æ で唇を横に引く'),P('bite','F で下唇に歯を当てる')]},{w:'I love living in a little village.',s:1,checks:[P('bite','V で下唇に歯を当てる'),A('round','L で唇をすぼめない')]}]}
+];
+
+/* ---------- state ---------- */
+let strict=+load('hs.strict',1); $('#strict').value=strict;
+let calib=load('hs.calib',null);
+let best=load('hs.best',{});
+let ci=Math.min(load('hs.cat',0),CATS.length-1), ii=0;
+let fl=null, video=$('#video'), cv=$('#cv'), ctx=cv.getContext('2d');
+let cur=null, hist=[], collector=null, recording=false, st=null, base=null, lastT=-1;
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+
+const D={tongue:.12,bite:.28,round:.3,open:.3};
+const KP=[.35,.5,.65], KD=[.7,1,1.3], KA=[1.25,1,.8];
+const CLOSE=[.05,.035,.022], SPREAD=[1.05,1.08,1.12], CM=[.4,.55,.7], PASS=[75,85,92], CAP=[70,65,60];
+const cat=()=>CATS[ci], item=()=>cat().items[ii];
+const checksOf=it=>it.checks||cat().checks;
+
+function thrPeak(m,n,k=1){
+  if(m==='close')return n.gap+CLOSE[strict];
+  if(m==='spread')return SPREAD[strict];
+  if(calib&&calib[m]!=null)return n[m]+Math.max(.04,calib[m]-calib.neutral[m])*KP[strict]*k;
+  return n[m]+D[m]*KD[strict]*k;
+}
+function thrAvoid(m,n){
+  if(calib&&calib[m]!=null)return n[m]+Math.max(.04,calib[m]-calib.neutral[m])*.5*KA[strict];
+  return n[m]+D[m]*KA[strict];
+}
+
+/* ---------- UI ---------- */
+const METERS=[['tongue','舌出し'],['bite','下唇に歯'],['round','唇の丸め'],['open','口の開き'],['close','唇の閉鎖'],['spread','横引き']];
+$('#meters').innerHTML=METERS.map(([m,l])=>`<div class="meter" id="m-${m}">${l}<div class="bar"><i></i><b></b></div></div>`).join('');
+
+function renderCats(){
+  $('#cats').innerHTML=CATS.map((c,i)=>`<button data-i="${i}" aria-pressed="${i===ci}">${esc(c.name)}</button>`).join('');
+}
+function renderItem(){
+  const c=cat(),it=item();
+  $('#catName').textContent=c.name;
+  $('#pos').textContent=`${ii+1} / ${c.items.length}`;
+  $('#word').textContent=it.w;
+  $('#word').style.fontSize=it.s?'clamp(26px,5.5vw,36px)':'';
+  $('#ipa').textContent=it.ipa||'';
+  $('#tip').textContent=c.tip;
+  $('#req').innerHTML=checksOf(it).map(ch=>`<li class="${ch.t==='avoid'?'av':''}">${esc(ch.l)}</li>`).join('')||'<li>音声のみで判定</li>';
+  $('#chips').innerHTML=c.items.map((x,i)=>{const b=best[c.id+':'+x.w];return `<button data-i="${i}" aria-current="${i===ii}">${esc(x.s?x.w.split(' ').slice(0,3).join(' ')+'…':x.w)}${b!=null?`<em class="${b>=PASS[strict]?'p':''}">${b}</em>`:''}</button>`}).join('');
+  const on=new Set(checksOf(it).map(ch=>ch.m)), av=new Set(checksOf(it).filter(ch=>ch.t==='avoid').map(ch=>ch.m));
+  METERS.forEach(([m])=>{const e=$('#m-'+m);e.classList.toggle('on',on.has(m));e.classList.toggle('avoid',av.has(m))});
+  $('#calNote').textContent=calib?`キャリブレーション済み（${new Date(calib.at).toLocaleDateString('ja-JP')}）。判定：${['普通','厳しい','鬼'][strict]}（合格 ${PASS[strict]} 点以上）`:'⚠ 未キャリブレーション。正確に判定するため、最初に「キャリブレーション」を実行してください。';
+}
+$('#cats').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;ci=+b.dataset.i;ii=0;save('hs.cat',ci);renderCats();renderItem();$('#result').innerHTML=''});
+$('#chips').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;ii=+b.dataset.i;renderItem();$('#result').innerHTML=''});
+$('#prevBtn').onclick=()=>{ii=(ii-1+cat().items.length)%cat().items.length;renderItem();$('#result').innerHTML=''};
+$('#nextBtn').onclick=()=>{ii=(ii+1)%cat().items.length;renderItem();$('#result').innerHTML=''};
+$('#strict').onchange=e=>{strict=+e.target.value;save('hs.strict',strict);renderItem()};
+
+$('#playBtn').onclick=()=>{
+  try{const u=new SpeechSynthesisUtterance(item().w);u.lang='en-US';u.rate=.8;
+  const v=speechSynthesis.getVoices().find(v=>/en[-_]US/i.test(v.lang));if(v)u.voice=v;
+  speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}
+};
+
+/* ---------- vision ---------- */
+async function start(){
+  const msg=$('#loadMsg'); $('#startBtn').disabled=true;
+  try{
+    msg.textContent='カメラを起動中…';
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
+    video.srcObject=stream; await video.play();
+  }catch(e){msg.textContent='カメラを使えません：'+(e.name==='NotAllowedError'?'カメラの許可をオンにしてください。':e.message)+'（HTTPS で開く必要があります）';$('#startBtn').disabled=false;return}
+  try{
+    msg.textContent='口の動きを読む AI モデルを読み込み中…（初回は数秒）';
+    const vision=await import(VURL);
+    const fs=await vision.FilesetResolver.forVisionTasks(WASM);
+    const opt=d=>({baseOptions:{modelAssetPath:MODEL,delegate:d},runningMode:'VIDEO',numFaces:1,outputFaceBlendshapes:true});
+    try{fl=await vision.FaceLandmarker.createFromOptions(fs,opt('GPU'))}catch(e){fl=await vision.FaceLandmarker.createFromOptions(fs,opt('CPU'))}
+  }catch(e){msg.textContent='モデルを読み込めません。ネット接続を確認してください。（'+e.message+'）';$('#startBtn').disabled=false;return}
+  $('#startOv').style.display='none';
+  $('#recBtn').disabled=false;
+  if(!SR)showMsg('このブラウザは音声認識に対応していません','Android／PC は Chrome、iPhone は Safari で開いてください。口の動きのメーターだけは動きます。');
+  loop();
+  if(!calib)setTimeout(calibrate,600);
+}
+$('#startBtn').onclick=start;
+
+const OUT=[61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185];
+const INN=[78,95,88,178,87,14,317,402,318,324,308,415,310,311,312,13,82,81,80,191];
+
+function loop(){
+  requestAnimationFrame(loop);
+  if(video.readyState<2||video.currentTime===lastT)return;
+  lastT=video.currentTime;
+  const vw=video.videoWidth,vh=video.videoHeight;
+  if(cv.width!==vw){cv.width=vw;cv.height=vh}
+  let r;try{r=fl.detectForVideo(video,performance.now())}catch(e){return}
+  ctx.clearRect(0,0,vw,vh);
+  if(!r.faceLandmarks||!r.faceLandmarks.length){cur=null;$('#face').textContent='顔が見えません';return}
+  const L=r.faceLandmarks[0], bs={};
+  (r.faceBlendshapes[0]?.categories||[]).forEach(c=>bs[c.categoryName]=c.score);
+  const p=i=>[L[i].x*vw,L[i].y*vh], d=(a,b)=>{const A=p(a),B=p(b);return Math.hypot(A[0]-B[0],A[1]-B[1])};
+  const iod=d(33,263);
+  cur={tongue:bs.tongueOut||0,bite:bs.mouthRollLower||0,round:Math.max(bs.mouthPucker||0,bs.mouthFunnel||0),open:bs.jawOpen||0,gap:d(13,14)/iod,width:d(61,291)/iod};
+  $('#face').textContent=recording?'● 判定中':'顔を検出中';
+  if(!recording){hist.push(cur);if(hist.length>45)hist.shift()}
+  if(collector)collector(cur);
+  if(recording&&st){st.frames++;for(const k of ['tongue','bite','round','open'])st.max[k]=Math.max(st.max[k],cur[k]);st.minGap=Math.min(st.minGap,cur.gap);st.maxWidth=Math.max(st.maxWidth,cur.width)}
+  // lips
+  const n=baseline();
+  const it=item(), chs=checksOf(it);
+  let good=chs.length>0;
+  for(const ch of chs){if(ch.t==='peak'&&meterVal(ch.m,n,ch.k)<1)good=false;if(ch.t==='avoid'&&cur[ch.m]>=thrAvoid(ch.m,n))good=false}
+  const draw=(ids,col,w)=>{ctx.beginPath();ids.forEach((i,j)=>{const q=p(i);j?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])});ctx.closePath();ctx.strokeStyle=col;ctx.lineWidth=w;ctx.stroke()};
+  draw(OUT,good?'#2ecc71':'#ff5a4f',3);draw(INN,'rgba(255,255,255,.75)',2);
+  // meters
+  for(const [m] of METERS){
+    const v=meterVal(m,n,1), e=$('#m-'+m);
+    e.querySelector('i').style.width=(clamp(v/1.5)*100)+'%';
+    const ch=chs.find(c=>c.m===m);
+    e.classList.toggle('hit',!!ch&&ch.t==='peak'&&meterVal(m,n,ch.k)>=1);
+  }
+}
+function meterVal(m,n,k){
+  if(!cur)return 0;
+  if(m==='close'){const t=thrPeak('close',n);return (.25-cur.gap)/(.25-t)}
+  if(m==='spread')return (cur.width/n.width-1)/(SPREAD[strict]-1);
+  const t=thrPeak(m,n,k);return (cur[m]-n[m])/(t-n[m]);
+}
+function baseline(){
+  if(recording&&base)return base;
+  if(calib)return calib.neutral;
+  if(!hist.length)return {tongue:0,bite:0,round:0,open:0,gap:0,width:1};
+  const o={};for(const k of Object.keys(hist[0]))o[k]=hist.reduce((s,h)=>s+h[k],0)/hist.length;
+  // use the quietest frames for the rest pose
+  const sorted=[...hist].sort((a,b)=>a.gap-b.gap);o.gap=sorted[Math.floor(sorted.length*.3)].gap;
+  return o;
+}
+
+/* ---------- calibration ---------- */
+const CAL=[['neutral','口を閉じて力を抜き、正面を見てください'],['tongue','舌先を前歯で軽くはさみ、少し前に出してください（TH の形）'],['bite','上の前歯を下唇に乗せてください（F の形）'],['round','唇を思いきり前にすぼめてください（ウー）'],['open','口を縦に大きく開けてください（アー）']];
+let calRun=false;
+async function calibrate(){
+  if(!fl||calRun||recording)return;
+  calRun=true; const md=$('#modal'); md.classList.add('show'); $('#mClose').textContent='中止';
+  const out={at:Date.now()};
+  for(const [k,txt] of CAL){
+    if(!calRun)break;
+    $('#mTitle').textContent='キャリブレーション '+(CAL.findIndex(c=>c[0]===k)+1)+'/'+CAL.length;
+    $('#mText').textContent=txt;
+    for(let s=3;s>0&&calRun;s--){$('#mCount').textContent=s;await sleep(800)}
+    $('#mCount').textContent='キープ';
+    const fr=[];collector=c=>fr.push(c);await sleep(2000);collector=null;
+    if(fr.length<10){$('#mText').textContent='顔が検出できませんでした。顔全体を映してやり直してください。';$('#mCount').textContent='';calRun=false;$('#mClose').textContent='閉じる';return}
+    if(k==='neutral'){const o={};for(const x of Object.keys(fr[0]))o[x]=fr.reduce((s,f)=>s+f[x],0)/fr.length;out.neutral=o}
+    else out[k]=Math.max(...fr.map(f=>f[k]));
+  }
+  collector=null;
+  if(calRun){
+    calib=out;save('hs.calib',calib);
+    const weak=['tongue','bite','round'].filter(m=>calib[m]-calib.neutral[m]<.06);
+    $('#mTitle').textContent='完了';
+    $('#mText').textContent=weak.length?`${weak.map(m=>({tongue:'舌出し',bite:'下唇',round:'唇の丸め'})[m]).join('・')}の動きがほとんど検出されませんでした。明るい場所で、もっと大きく動かしてやり直すと判定が安定します。`:'あなたの口の動きの幅を記録しました。これを基準に厳しく判定します。';
+    $('#mCount').textContent='✓';$('#mClose').textContent='閉じる';renderItem();
+  }
+  calRun=false;
+}
+$('#calBtn').onclick=calibrate;
+$('#mClose').onclick=()=>{calRun=false;collector=null;$('#modal').classList.remove('show')};
+
+/* ---------- recording & scoring ---------- */
+const NUM={'1':'one','2':'two','3':'three','4':'four','5':'five','8':'eight'};
+const norm=s=>s.toLowerCase().replace(/[’]/g,"'").replace(/[^a-z0-9' ]/g,' ').split(/\s+/).filter(Boolean).map(w=>NUM[w]||w);
+let timer=null, recObj=null;
+
+$('#recBtn').onclick=()=>{
+  if(recording){try{recObj&&recObj.stop()}catch(e){}return}
+  if(!SR){showMsg('音声認識が使えません','Android／PC は Chrome、iPhone は Safari で開いてください。');return}
+  const it=item();
+  base=baseline();
+  st={max:{tongue:0,bite:0,round:0,open:0},minGap:9,maxWidth:0,frames:0};
+  recording=true;document.body.classList.add('rec');$('#recBtn').textContent='■ 停止';
+  $('#result').innerHTML='<p style="font-size:18px;font-weight:700">🎙 どうぞ、はっきり発音してください…</p>';
+  let got=null,err=null;
+  const r=new SR();recObj=r;r.lang='en-US';r.interimResults=false;r.maxAlternatives=5;r.continuous=false;
+  r.onresult=e=>{got=[...e.results[0]].map(a=>({t:a.transcript.trim(),c:a.confidence}))};
+  r.onerror=e=>{err=e.error};
+  r.onend=()=>finish(it,got,err);
+  try{r.start()}catch(e){err='start';finish(it,null,err);return}
+  timer=setTimeout(()=>{try{r.stop()}catch(e){}},it.s?10000:6000);
+};
+
+function finish(it,got,err){
+  if(!recording)return;
+  clearTimeout(timer);recording=false;recObj=null;document.body.classList.remove('rec');$('#recBtn').textContent='● 録音して判定';
+  if(!got||!got.length){
+    const m={'not-allowed':['マイクが使えません','ブラウザの設定でマイクを許可してください。'],'no-speech':['声が聞こえませんでした','スマホに近づいて、もう少し大きな声で。'],'network':['音声認識に接続できません','ネット接続を確認してください。'],'audio-capture':['マイクが見つかりません','他のアプリがマイクを使っていないか確認してください。']}[err]||['聞き取れませんでした','もう一度、はっきり発音してください。'];
+    showMsg(m[0],m[1]);return;
+  }
+  const c=cat(), n=base;
+  /* speech */
+  const top=got[0];const cKnown=top.c>0;const conf=cKnown?top.c:.75;
+  const cf=clamp((conf-CM[strict])/(1-CM[strict]));
+  let sp=0,spOk=false,heardHtml='',spNote='';
+  if(it.s){
+    const tw=norm(it.w),hw=norm(top.t),ok=lcs(tw,hw),hit=ok.filter(Boolean).length,ratio=hit/tw.length;
+    spOk=ratio===1;sp=Math.round(100*ratio**2*(.7+.3*cf));
+    heardHtml=tw.map((w,i)=>`<span class="${ok[i]?'o':'x'}">${esc(w)}</span>`).join(' ');
+    spNote=`認識：「${esc(top.t)}」`+(spOk?'':`。赤い単語が認識されませんでした（${tw.length-hit}語）。`);
+  }else{
+    const tg=[it.w,...(it.acc||[])].map(x=>norm(x).join(''));
+    const hn=norm(top.t).join('');
+    const idx=got.findIndex(a=>tg.includes(norm(a.t).join('')));
+    if(idx===0){spOk=true;sp=Math.round(55+45*cf)}
+    else if(idx>0){sp=30}
+    heardHtml=`<span class="${spOk?'o':'x'}">${esc(top.t)}</span>`;
+    if(!spOk){
+      const confused=(it.conf||[]).map(x=>norm(x).join('')).includes(hn);
+      spNote=`「${esc(top.t)}」と聞こえました。`+(confused||idx<0?c.conf:'候補には入りましたが、第一候補ではありません。')+(idx>0?'':'');
+    }else spNote=cf<.5?'単語は合っていますが、聞き取りの確信度が低めです。もっとはっきり。':'狙いどおりの単語として認識されました。';
+  }
+  /* mouth */
+  const chs=checksOf(it);
+  const faceOk=st.frames>=8;
+  const res=chs.map(ch=>{
+    if(!faceOk)return {ch,ok:false,pct:0};
+    if(ch.t==='peak'){
+      let v,t,pct;
+      if(ch.m==='close'){t=thrPeak('close',n);v=st.minGap;pct=clamp((.25-v)/(.25-t))}
+      else if(ch.m==='spread'){t=SPREAD[strict];v=st.maxWidth/n.width;pct=clamp((v-1)/(t-1))}
+      else{t=thrPeak(ch.m,n,ch.k);v=st.max[ch.m];pct=clamp((v-n[ch.m])/(t-n[ch.m]))}
+      return {ch,ok:pct>=1,pct};
+    }
+    const t=thrAvoid(ch.m,n),v=st.max[ch.m],ok=v<t;
+    return {ch,ok,pct:ok?1:clamp(.5-(v-t)/Math.max(t,.05)*.5)};
+  });
+  const mouth=chs.length?Math.round(res.reduce((s,r)=>s+r.pct,0)/res.length*100):null;
+  let tot=mouth==null?sp:Math.round(.55*sp+.45*mouth);
+  const anyFail=res.some(r=>!r.ok);
+  if(!spOk)tot=Math.min(tot,40);
+  if(anyFail)tot=Math.min(tot,CAP[strict]);
+  if(chs.length&&!faceOk)tot=Math.min(tot,40);
+  const pass=tot>=PASS[strict];
+  const key=c.id+':'+it.w;best[key]=Math.max(best[key]??0,tot);save('hs.best',best);
+  /* advice */
+  const ADV={tongue:'舌先が歯の間から見えていません。舌先が鏡で少し見えるまで出し、そのまま息を流しましょう。',bite:'上の前歯が下唇に当たっていません。下唇の内側に歯を軽く乗せてから音を出しましょう。',round:'唇の丸めが足りません。「ウ」よりも強く、唇を前に突き出してください。',open:'口の開きが小さすぎます。あごをもっと下げてください。',close:'唇が完全に閉じていません。上下の唇をぴったり付けてから音を出しましょう。',spread:'唇の横への引きが足りません。「エ」の口で横に引いたまま、あごを下げて「ア」。'};
+  const ADVA={tongue:'舌が歯より前に出ています（TH の形）。R は舌先をどこにも付けず奥に引きます。',round:'唇がすぼまっています。L は唇を丸めず、舌先を上の歯ぐきに付けます。',bite:'下唇を噛んでいます。'};
+  const adv=[];
+  if(!spOk)adv.push(spNote);
+  if(chs.length&&!faceOk)adv.push('録音中に顔がほとんど映っていませんでした。顔全体をカメラに入れてください。');
+  else res.filter(r=>!r.ok).forEach(r=>adv.push(r.ch.t==='avoid'?ADVA[r.ch.m]:ADV[r.ch.m]));
+  if(pass)adv.length=0;
+  const col=pass?'var(--ok)':'var(--ng)';
+  $('#result').innerHTML=`<div class="res">
+    <div><div class="score" style="color:${col}">${tot}<small> /100</small></div>
+      <span class="stamp" style="background:${col}">${pass?'合格':'不合格'}</span>
+      <div style="font-size:13px;color:var(--sub);margin-top:6px">合格ライン ${PASS[strict]}（${['普通','厳しい','鬼'][strict]}）</div></div>
+    <div class="sub2"><div>音（音声認識）<strong>${sp}</strong>${cKnown?`確信度 ${Math.round(conf*100)}%`:'確信度：取得不可'}</div>
+      <div>口の形（カメラ）<strong>${mouth==null?'—':mouth}</strong>${chs.length?`${res.filter(r=>r.ok).length}/${res.length} 項目クリア`:'この問題は音のみ'}</div></div>
+  </div>
+  <div class="heard">${heardHtml}</div>
+  <div style="font-size:14px;color:var(--sub)">${spNote}</div>
+  ${chs.length?`<ul class="checks">${res.map(r=>`<li><span style="color:${r.ok?'var(--ok)':'var(--ng)'}">${r.ok?'✓':'✕'}</span><span>${esc(r.ch.l)}</span><span style="margin-left:auto;color:var(--sub)">${r.ch.t==='peak'?Math.round(r.pct*100)+'%':(r.ok?'OK':'NG')}</span></li>`).join('')}</ul>`:''}
+  ${adv.length?`<div class="adv"><strong>直すポイント</strong>${adv.map(a=>`<p>${a}</p>`).join('')}</div>`:`<div class="adv" style="border-color:var(--ok)"><strong>よくできました。</strong><p>この調子で次の単語へ。</p></div>`}
+  <div class="row"><button id="again">もう一度</button>${pass?'<button id="goNext" style="background:var(--ink);color:var(--bg);font-weight:800">次の単語へ →</button>':''}</div>`;
+  $('#again').onclick=()=>$('#recBtn').click();
+  const g=$('#goNext');if(g)g.onclick=()=>$('#nextBtn').click();
+  renderItem();
+}
+function lcs(t,h){
+  const m=t.length,n=h.length,dp=Array.from({length:m+1},()=>new Array(n+1).fill(0));
+  for(let i=m-1;i>=0;i--)for(let j=n-1;j>=0;j--)dp[i][j]=t[i]===h[j]?dp[i+1][j+1]+1:Math.max(dp[i+1][j],dp[i][j+1]);
+  const ok=new Array(m).fill(false);let i=0,j=0;
+  while(i<m&&j<n){if(t[i]===h[j]){ok[i]=true;i++;j++}else if(dp[i+1][j]>=dp[i][j+1])i++;else j++}
+  return ok;
+}
+function showMsg(t,s){$('#result').innerHTML=`<div class="adv"><strong>${esc(t)}</strong><p>${esc(s)}</p></div>`}
+
+renderCats();renderItem();
+}
+</script>
+</body>
+</html>
